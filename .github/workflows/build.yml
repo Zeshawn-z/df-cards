@@ -1,10 +1,17 @@
-name: Build Windows App
+name: Build and Release Windows App
 
 on:
   push:
     branches:
       - master
   workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  APP_NAME: delta_cards_tracker
+  PYTHON_VERSION: '3.10'
 
 jobs:
   build-windows:
@@ -13,11 +20,24 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Compute release version
+        id: version
+        shell: bash
+        run: |
+          VERSION="0.0.${GITHUB_RUN_NUMBER}"
+          TAG="v${VERSION}"
+          ASSET_NAME="${APP_NAME}-${TAG}-windows.exe"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "asset_name=${ASSET_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies
         run: |
@@ -28,11 +48,29 @@ jobs:
         run: python -m py_compile constants.py storage.py models.py ui.py main.py
 
       - name: Build executable
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name delta_cards_tracker main.py
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name ${{ env.APP_NAME }} main.py
+
+      - name: Prepare release asset
+        shell: pwsh
+        run: |
+          Copy-Item "dist/${{ env.APP_NAME }}.exe" "dist/${{ steps.version.outputs.asset_name }}"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: delta_cards_tracker-windows
-          path: dist/delta_cards_tracker.exe
+          name: ${{ env.APP_NAME }}-${{ steps.version.outputs.tag }}-windows
+          path: dist/${{ steps.version.outputs.asset_name }}
           if-no-files-found: error
+
+      - name: Publish GitHub release
+        uses: ncipollo/release-action@v1
+        with:
+          tag: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.tag }}
+          commit: ${{ github.sha }}
+          allowUpdates: true
+          replacesArtifacts: true
+          artifactErrorsFailBuild: true
+          generateReleaseNotes: true
+          artifacts: dist/${{ steps.version.outputs.asset_name }}
+          token: ${{ secrets.GITHUB_TOKEN }}
